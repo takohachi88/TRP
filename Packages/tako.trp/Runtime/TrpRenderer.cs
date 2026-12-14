@@ -65,6 +65,7 @@ namespace Trp
 		public readonly CameraTextures CameraTextures { get; init; }
 		public readonly LightingResources LightingResources { get; init; }
 		public readonly Vector2Int AttachmentSize { get; init; }
+		internal PaniniParameters Panini { get; set; }
 		public Vector2 AspectFit { get; internal set; }
 		public Vector2 AspectFitRcp { get; internal set; }
 		public readonly CameraClearFlags ClearFlags { get; init; }

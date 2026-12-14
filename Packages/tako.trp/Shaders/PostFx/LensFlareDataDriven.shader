@@ -1,4 +1,3 @@
-//URP����ڐA�B
 Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
 {
     SubShader
@@ -10,7 +9,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
         #include "Packages/tako.trp/ShaderLibrary/UnityInput.hlsl"
         #include "Packages/tako.trp/ShaderLibrary/DeclareDepthTexture.hlsl"
         ENDHLSL
-        
+
         // Additive
         Pass
         {
@@ -27,7 +26,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
 
             #pragma target 3.0
             #pragma vertex vert
-            #pragma fragment frag
+            #pragma fragment FragTrpFlare
 
             #pragma multi_compile_fragment _ FLARE_INVERSE_SDF
 
@@ -37,7 +36,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
 
             #define FLARE_ADDITIVE_BLEND
 
-            #include "Packages/com.unity.render-pipelines.core/Runtime/PostProcessing/Shaders/LensFlareCommon.hlsl"
+            #include "Packages/tako.trp/ShaderLibrary/LensFlareCommonTrp.hlsl"
             ENDHLSL
         }
         // Screen
@@ -57,7 +56,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
 
             #pragma target 3.0
             #pragma vertex vert
-            #pragma fragment frag
+            #pragma fragment FragTrpFlare
 
             #pragma multi_compile_fragment _ FLARE_INVERSE_SDF
 
@@ -66,7 +65,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
             #pragma multi_compile _ FLARE_HAS_OCCLUSION
 
             #define FLARE_SCREEN_BLEND
-            #include "Packages/com.unity.render-pipelines.core/Runtime/PostProcessing/Shaders/LensFlareCommon.hlsl"
+            #include "Packages/tako.trp/ShaderLibrary/LensFlareCommonTrp.hlsl"
 
             ENDHLSL
         }
@@ -87,7 +86,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
 
             #pragma target 3.0
             #pragma vertex vert
-            #pragma fragment frag
+            #pragma fragment FragTrpFlare
 
             #pragma multi_compile_fragment _ FLARE_INVERSE_SDF
 
@@ -96,7 +95,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
             #pragma multi_compile _ FLARE_HAS_OCCLUSION
 
             #define FLARE_PREMULTIPLIED_BLEND
-            #include "Packages/com.unity.render-pipelines.core/Runtime/PostProcessing/Shaders/LensFlareCommon.hlsl"
+            #include "Packages/tako.trp/ShaderLibrary/LensFlareCommonTrp.hlsl"
 
             ENDHLSL
         }
@@ -117,7 +116,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
 
             #pragma target 3.0
             #pragma vertex vert
-            #pragma fragment frag
+            #pragma fragment FragTrpFlare
 
             #pragma multi_compile_fragment _ FLARE_INVERSE_SDF
 
@@ -126,7 +125,7 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
             #pragma multi_compile _ FLARE_HAS_OCCLUSION
 
             #define FLARE_LERP_BLEND
-            #include "Packages/com.unity.render-pipelines.core/Runtime/PostProcessing/Shaders/LensFlareCommon.hlsl"
+            #include "Packages/tako.trp/ShaderLibrary/LensFlareCommonTrp.hlsl"
 
             ENDHLSL
         }
@@ -150,6 +149,31 @@ Shader "Hidden/Trp/PostFx/LensFlareDataDriven"
             #define FLARE_COMPUTE_OCCLUSION
             #include "Packages/com.unity.render-pipelines.core/Runtime/PostProcessing/Shaders/LensFlareCommon.hlsl"
 
+            ENDHLSL
+        }
+
+        // 通常描画と同じ頂点処理で、透明領域とPolar LUTの余白も含めて加算する。
+        Pass
+        {
+            Name "LensFlareOverdraw"
+            Blend One One
+            ColorMask R
+            Cull Off
+            ZWrite Off
+            ZTest Always
+
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex vert
+            #pragma fragment FragOverdraw
+            #include "Packages/tako.trp/ShaderLibrary/LensFlareCommonTrp.hlsl"
+
+            half _TrpFlareOverdrawIntensity;
+
+            half4 FragOverdraw(VaryingsLensFlare input) : SV_Target
+            {
+                return half4(_TrpFlareOverdrawIntensity, 0.0h, 0.0h, 0.0h);
+            }
             ENDHLSL
         }
     }

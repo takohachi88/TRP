@@ -48,9 +48,12 @@ namespace Trp
 			_postFxPassGroup = _resources.PostFxGroup;
 			_postFxPassGroup.Initialize();
 
-			LensFlareCommonSRP.mergeNeeded = 0;
-			LensFlareCommonSRP.maxLensFlareWithOcclusionTemporalSample = 1;
-			LensFlareCommonSRP.Initialize();
+			LensFlareCommonTrp.mergeNeeded = 0;
+			LensFlareCommonTrp.maxLensFlareWithOcclusionTemporalSample = 1;
+			LensFlareCommonTrp.Initialize();
+#if UNITY_EDITOR
+			LensFlareDebug.Register();
+#endif
 			VolumeManager.instance.Initialize();
 			RtHandlePool.Instance.Initialize();
 
@@ -63,7 +66,10 @@ namespace Trp
 		protected override void Dispose(bool disposing)
 		{
 			base.Dispose(disposing);
-			LensFlareCommonSRP.Dispose();
+#if UNITY_EDITOR
+			LensFlareDebug.Dispose();
+#endif
+			LensFlareCommonTrp.Dispose();
 			VolumeManager.instance?.Deinitialize();
 			_renderer.Dispose();
 			RtHandlePool.Instance?.Dispose();

@@ -1,6 +1,5 @@
 using Unity.Profiling.LowLevel;
 using UnityEngine;
-using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 
@@ -15,17 +14,20 @@ namespace Trp.PostFx
 	{
 		[SerializeField] private Shader _shader;
 		private Material _material;
+#if UNITY_EDITOR
+		private static readonly int OverdrawIntensity = Shader.PropertyToID("_TrpFlareOverdrawIntensity");
+		private int _overdrawPass;
+#endif
 
 		private static readonly ProfilingSampler SamplerDataDrivenOcclusion = ProfilingSampler.Create(nameof(LfddPass) + ".DataDrivenOcclusion", MarkerFlags.Default);
 		private static readonly ProfilingSampler SamplerDataDriven = ProfilingSampler.Create(nameof(LfddPass) + ".DataDriven", MarkerFlags.Default);
 
-		//TRPにはSR対応はないが、LensFlareCommonSRPが要求してくるので仕方なく。
-		private XRPass _xrPass;
-
 		protected override void OnInitialize()
 		{
-			_xrPass = new();
 			_material = CoreUtils.CreateEngineMaterial(_shader);
+#if UNITY_EDITOR
+			_overdrawPass = _material.FindPass("LensFlareOverdraw");
+#endif
 		}
 
 		protected override void OnDispose()
@@ -36,50 +38,37 @@ namespace Trp.PostFx
 		private class PassData
 		{
 			internal TextureHandle Dst;
-			internal TrpCameraData CameraData;
+			internal bool OcclusionAvailable;
+			internal int OverdrawPass;
+#if UNITY_EDITOR
+			internal float RedIntensity;
+#endif
 			internal Material Material;
 			internal Rect Viewport;
-			internal float PaniniDistance;
-			internal float PaniniCropToFit;
 			internal float Width;
 			internal float Height;
-			internal bool UsePanini;
-			internal XRPass XrPass;
 			internal Camera Camera;
+			internal PaniniParameters Panini;
 		}
 
 		public override LastTarget RecordRenderGraph(ref PassParams passParams, TextureHandle src, TextureHandle dst, VolumeStack volumeStack)
 		{
-			if (LensFlareCommonSRP.Instance.IsEmpty() || !LensFlareCommonSRP.IsOcclusionRTCompatible() || !passParams.CameraTextures.TextureDepth.IsValid()) return LastTarget.None;
-
 			RenderGraph renderGraph = passParams.RenderGraph;
+			var flares = LensFlareCommonTrp.Instance;
+			if (flares.IsEmpty()) return LastTarget.None;
 
-			using (IUnsafeRenderGraphBuilder builder = renderGraph.AddUnsafePass(SamplerDataDrivenOcclusion.name, out PassData passData, SamplerDataDrivenOcclusion))
+			TextureHandle occlusionHandle = default;
+			if (passParams.CameraTextures.TextureDepth.IsValid() && LensFlareCommonTrp.IsOcclusionRTCompatible()
+				&& flares.NeedsOcclusion(passParams.Camera))
 			{
-				RTHandle occH = LensFlareCommonSRP.occlusionRT;
-				TextureHandle occlusionHandle = renderGraph.ImportTexture(LensFlareCommonSRP.occlusionRT);
-				passData.Dst = occlusionHandle;
+				occlusionHandle = renderGraph.ImportTexture(LensFlareCommonTrp.occlusionRT);
+				using IUnsafeRenderGraphBuilder builder = renderGraph.AddUnsafePass(SamplerDataDrivenOcclusion.name, out PassData passData, SamplerDataDrivenOcclusion);
 				builder.UseTexture(occlusionHandle, AccessFlags.Write);
-				passData.CameraData = passParams.CameraData;
-				passData.Viewport = passParams.Camera.pixelRect;
 				passData.Material = _material;
 				passData.Width = passParams.AttachmentSize.x;
 				passData.Height = passParams.AttachmentSize.y;
-				passData.XrPass = _xrPass;
 				passData.Camera = passParams.Camera;
-				//TODO: Paniniの対応。
-				/*if (m_PaniniProjection.IsActive())
-				{
-					passData.UsePanini = true;
-					passData.PaniniDistance = m_PaniniProjection.distance.value;
-					passData.PaniniCropToFit = m_PaniniProjection.cropToFit.value;
-				}
-				else*/
-				{
-					passData.UsePanini = false;
-					passData.PaniniDistance = 1.0f;
-					passData.PaniniCropToFit = 1.0f;
-				}
+				passData.Panini = passParams.Panini;
 
 				builder.UseTexture(passParams.CameraTextures.TextureDepth, AccessFlags.Read);
 				builder.AllowPassCulling(false);
@@ -88,10 +77,10 @@ namespace Trp.PostFx
 					Camera camera = passData.Camera;
 					Matrix4x4 nonJitteredViewProjMatrix0 = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true) * camera.worldToCameraMatrix;
 
-					LensFlareCommonSRP.ComputeOcclusion(
-						passData.Material, camera, passData.XrPass, passData.XrPass.multipassId,
-						passData.Width, passData.Height,
-						passData.UsePanini, passData.PaniniDistance, passData.PaniniCropToFit, true,
+					LensFlareCommonTrp.ComputeOcclusion(
+						passData.Material, camera,
+						passData.Width, passData.Height, passData.Panini,
+						true,
 						camera.transform.position,
 						nonJitteredViewProjMatrix0,
 						CommandBufferHelpers.GetNativeCommandBuffer(context.cmd),
@@ -99,12 +88,18 @@ namespace Trp.PostFx
 				});
 			}
 
-
 			using (IUnsafeRenderGraphBuilder builder = renderGraph.AddUnsafePass(SamplerDataDriven.name, out PassData passData, SamplerDataDriven))
 			{
 				passData.Dst = src;
-				builder.UseTexture(src, AccessFlags.Write);
-				passData.CameraData = passParams.CameraData;
+				passData.OverdrawPass = -1;
+#if UNITY_EDITOR
+				if (LensFlareDebug.ShowOverdraw)
+				{
+					passData.OverdrawPass = _overdrawPass;
+					passData.RedIntensity = LensFlareDebug.RedIntensity;
+				}
+#endif
+				builder.UseTexture(src, AccessFlags.ReadWrite);
 				passData.Material = _material;
 				passData.Width = passParams.AttachmentSize.x;
 				passData.Height = passParams.AttachmentSize.y;
@@ -113,41 +108,25 @@ namespace Trp.PostFx
 				TextureDesc desc = renderGraph.GetTextureDesc(src);
 				passData.Viewport.width = desc.width;
 				passData.Viewport.height = desc.height;
-				passData.XrPass = _xrPass;
 				passData.Camera = passParams.Camera;
-				//TODO: Paniniの対応。
-				/*if (m_PaniniProjection.IsActive())
-				{
-					passData.usePanini = true;
-					passData.paniniDistance = m_PaniniProjection.distance.value;
-					passData.paniniCropToFit = m_PaniniProjection.cropToFit.value;
-				}
-				else*/
-				{
-					passData.UsePanini = false;
-					passData.PaniniDistance = 1.0f;
-					passData.PaniniCropToFit = 1.0f;
-				}
-				if (LensFlareCommonSRP.IsOcclusionRTCompatible())
-				{
-					TextureHandle occlusionHandle = renderGraph.ImportTexture(LensFlareCommonSRP.occlusionRT);
+				passData.Panini = passParams.Panini;
+
+				passData.OcclusionAvailable = occlusionHandle.IsValid();
+				if (passData.OcclusionAvailable)
 					builder.UseTexture(occlusionHandle, AccessFlags.Read);
-				}
-				else
-				{
-					builder.UseTexture(passParams.CameraTextures.TextureDepth, AccessFlags.Read);
-				}
 				builder.AllowPassCulling(false);
 				builder.SetRenderFunc<PassData>(static (passData, context) =>
 				{
 					Camera camera = passData.Camera;
-					var gpuNonJitteredProj = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true);
 					Matrix4x4 nonJitteredViewProjMatrix0 = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true) * camera.worldToCameraMatrix;
 
-					LensFlareCommonSRP.DoLensFlareDataDrivenCommon(
-						passData.Material, camera, passData.Viewport, passData.XrPass, passData.XrPass.multipassId,
-						passData.Width, passData.Height,
-						passData.UsePanini, passData.PaniniDistance, passData.PaniniCropToFit,
+#if UNITY_EDITOR
+					if (passData.OverdrawPass >= 0)
+						context.cmd.SetGlobalFloat(OverdrawIntensity, passData.RedIntensity);
+#endif
+					LensFlareCommonTrp.DoLensFlareDataDrivenCommon(
+						passData.Material, camera, passData.Viewport,
+						passData.Width, passData.Height, passData.Panini,
 						true,
 						camera.transform.position,
 						nonJitteredViewProjMatrix0,
@@ -155,7 +134,7 @@ namespace Trp.PostFx
 						false, false, null, null,
 						passData.Dst,
 						(Light light, Camera cam, Vector3 wo) => { return GetLensFlareLightAttenuation(light, cam, wo); },
-						false);
+						false, passData.OcclusionAvailable, passData.OverdrawPass);
 				});
 			}
 

@@ -1,0 +1,44 @@
+Shader "TRP/Lens Flare/#NAME#"
+{
+    Properties
+    {
+        [HDR] _Color ("Color", Color) = (1, 1, 1, 1)
+        _Power ("Power", Range(1, 16)) = 2
+    }
+    SubShader
+    {
+        Tags { "RenderPipeline" = "Trp" }
+        Pass
+        {
+            // TRP がこの名前で描画パスを検索するため、変更しないでください。
+            Name "TrpLensFlare"
+            Blend One One
+            ZWrite Off
+            ZTest Always
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma vertex vert
+            #pragma fragment FragTrpFlare
+            #pragma multi_compile _ FLARE_HAS_OCCLUSION
+            #pragma multi_compile_vertex _ FLARE_OPENGL3_OR_OPENGLCORE
+            #define TRP_CUSTOM_FLARE
+            #define FLARE_ADDITIVE_BLEND
+            #include "Packages/tako.trp/ShaderLibrary/LensFlareCommonTrp.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                half4 _Color;
+                half _Power;
+            CBUFFER_END
+
+            // 独自形状の例。極座標変形済みのUVを受け取り、色と強度は共通処理で合成する。
+            half4 CustomFlare(float2 uv)
+            {
+                half radius = length(uv * 2.0 - 1.0);
+                return _Color * pow(saturate(1.0h - radius), _Power);
+            }
+            ENDHLSL
+        }
+    }
+}

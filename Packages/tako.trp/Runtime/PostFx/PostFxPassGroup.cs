@@ -44,13 +44,26 @@ namespace Trp.PostFx
 			desc.clearBuffer = true;
 			TextureHandle dst = renderGraph.CreateTexture(desc);
 
-			//登録されたパスを全て実行する。
+#if UNITY_EDITOR
+			// 赤い矩形をBloomや色補正に通さず、重なりの強度をそのまま表示する。
+			LfddPass overdrawPass = null;
+#endif
 			foreach (PostFxPassBase pass in _passes)
 			{
+#if UNITY_EDITOR
+				if (LensFlareDebug.ShowOverdraw && pass is LfddPass flarePass)
+				{
+					overdrawPass = flarePass;
+					continue;
+				}
+#endif
 				LastTarget target = pass.RecordRenderGraph(ref passParams, src, dst, volumeStack);
 				if (target == LastTarget.Dst) (src, dst) = (dst, src);
 			}
 
+#if UNITY_EDITOR
+			if (overdrawPass) overdrawPass.RecordRenderGraph(ref passParams, src, dst, volumeStack);
+#endif
 			if (!src.Equals(passParams.CameraTextures.AttachmentColor)) RenderingUtils.AddBlitPass(renderGraph, src, passParams.CameraTextures.AttachmentColor, false, "Copy");
 
 			return src;

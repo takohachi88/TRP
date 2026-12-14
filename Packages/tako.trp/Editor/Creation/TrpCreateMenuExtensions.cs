@@ -34,5 +34,11 @@ namespace TrpEditor
 		/// </summary>
 		[MenuItem(TrpMenuItemShaderRoot + "Sprite Unlit Shader", priority = -999)]
 		private static void CreateTrpSpriteUnlitShader() => CreateFile(FileType.Shader, "TrpSpriteUnlit", "SpriteUnlit");
+
+		/// <summary>
+		/// レンズフレアの Custom 要素に使用するシェーダーを作成する。
+		/// </summary>
+		[MenuItem(TrpMenuItemShaderRoot + "Lens Flare Custom Shader", priority = -998)]
+		private static void CreateTrpLensFlareCustomShader() => CreateFile(FileType.Shader, "TrpLensFlareCustom", "LensFlareCustom");
 	}
 }
