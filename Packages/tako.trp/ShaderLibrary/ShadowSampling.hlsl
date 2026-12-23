@@ -13,7 +13,7 @@ struct TrpShadowContext
     float2 positionPx;
     half dither;
     half directionalFade;
-    half cascadeIndex;
+    float2 cascadeIndex;
 };
 
 // フラグメントの分岐やライトループの前で一度呼び、座標の微分を全ライトで共有する。
@@ -32,7 +32,7 @@ TrpShadowContext TrpPrepareShadows(float3 positionWS, half3 normalWS, float2 pos
         context.directionalFade = GetDirectionalShadowFade(positionWS);
         UNITY_BRANCH
         if (context.directionalFade < 1)
-            context.cascadeIndex = ComputeCascadeIndex(positionWS, context.dither);
+            context.cascadeIndex = ComputeCascadeIndex(positionWS);
     }
     return context;
 }

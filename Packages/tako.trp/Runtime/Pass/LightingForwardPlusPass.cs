@@ -44,11 +44,6 @@ namespace Trp
 	[Serializable]
 	public class ShadowSettings
 	{
-		[Min(0)] public float MaxShadowDistance = 50;
-		[Range(1, 4)] public int CascadeCount = 1;
-		public Vector3 CascadeRatios;
-		[Range(0.001f, 1f)] public float DistanceFade = 0.1f;
-		[Range(0.001f, 1f)] public float CascadeFade = 0.3f;
 		public enum MapSize
 		{
 			Size1024 = 1024,
@@ -58,20 +53,6 @@ namespace Trp
 		}
 		public int DirectionalShadowMapSize = (int)MapSize.Size2048;
 		public int PunctualShadowMapSize = (int)MapSize.Size2048;
-
-		internal static Vector3 ValidateCascadeRatios(Vector3 ratios, int count)
-		{
-			// 隣り合う分割位置と最後の境界 (1) の間に最小幅を確保する。
-			const float minSize = 0.001f;
-			float previous = 0f;
-			for (int i = 0; i < count - 1; i++)
-			{
-				float remaining = (count - 1 - i) * minSize;
-				ratios[i] = Mathf.Clamp(ratios[i], previous + minSize, 1f - remaining);
-				previous = ratios[i];
-			}
-			return ratios;
-		}
 	}
 
 	/// <summary>カリングからシャドウパスまで共有する、カメラ描画1回分の設定。</summary>
@@ -81,17 +62,30 @@ namespace Trp
 		public readonly int CascadeCount;
 		public readonly Vector3 CascadeRatios;
 		public readonly float DistanceFade;
-		public readonly float CascadeFade;
+		public readonly Vector3 Borders;
 		public readonly int DirectionalShadowMapSize;
 		public readonly int PunctualShadowMapSize;
 
-		public ShadowRenderSettings(ShadowSettings defaults, TrpSceneShadowSettings.Settings sceneSettings)
+		public ShadowRenderSettings(ShadowSettings defaults, Shadows volume)
 		{
-			MaxShadowDistance = sceneSettings?.MaxShadowDistance ?? defaults.MaxShadowDistance;
-			CascadeCount = sceneSettings?.CascadeCount ?? defaults.CascadeCount;
-			CascadeRatios = sceneSettings?.CascadeRatios ?? defaults.CascadeRatios;
-			DistanceFade = sceneSettings?.DistanceFade ?? defaults.DistanceFade;
-			CascadeFade = sceneSettings?.CascadeFade ?? defaults.CascadeFade;
+			MaxShadowDistance = volume.maxShadowDistance.value;
+			CascadeCount = volume.cascadeCount.value;
+			// 異なるVolumeから個別に上書きされた場合も分割順を保証する。
+			CascadeRatios = Shadows.ValidateCascadeRatios(
+				new Vector3(volume.split1.value, volume.split2.value, volume.split3.value), CascadeCount);
+			float lastStart = CascadeCount > 1 ? CascadeRatios[CascadeCount - 2] : 0f;
+			DistanceFade = (1f - lastStart) * volume.lastBorder.value;
+			// 区間内の比率をカリング球の半径に対する比率へ変換する。
+			Vector3 widths = new(volume.border1.value, volume.border2.value, volume.border3.value);
+			float start = 0f;
+			for (int i = 0; i < CascadeCount - 1; i++)
+			{
+				float end = CascadeRatios[i];
+				widths[i] *= (end - start) / end;
+				start = end;
+			}
+			for (int i = CascadeCount - 1; i < 3; i++) widths[i] = 0f;
+			Borders = widths;
 			// アトラスの解像度は常にパイプラインアセットの設定を使う。
 			DirectionalShadowMapSize = defaults.DirectionalShadowMapSize;
 			PunctualShadowMapSize = defaults.PunctualShadowMapSize;

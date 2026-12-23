@@ -253,8 +253,9 @@ namespace Trp
 
 			if (camera.cameraType is CameraType.Reflection or CameraType.Preview) ScriptableRenderContext.EmitGeometryForCamera(camera);
 
-			// アクティブシーンの上書きを反映し、カリングとパスで同じ値を使う。
-			ShadowRenderSettings shadowSettings = new(_commonSettings.ShadowSettings, TrpSceneShadowSettings.GetActiveSettings());
+			//Volumeの更新。
+			VolumeManager.instance.Update(VolumeManager.instance.stack, camera.transform, cameraData ? cameraData.VolumeMask : 1);
+			ShadowRenderSettings shadowSettings = new(_commonSettings.ShadowSettings, VolumeManager.instance.stack.GetComponent<Shadows>());
 			drawShadow &= shadowSettings.MaxShadowDistance > 0f;
 
 			//カリング。
@@ -281,9 +282,6 @@ namespace Trp
 
 			//RTHandleのreferenceSizeの指定。
 			RTHandles.SetReferenceSize(attachmentSize.x, attachmentSize.y);
-
-			//Volumeの更新。
-			VolumeManager.instance.Update(VolumeManager.instance.stack, camera.transform, cameraData ? cameraData.VolumeMask : 1);
 
 			//RenderGraphの登録と実行。
 			RenderGraphParameters renderGraphParameters = new()

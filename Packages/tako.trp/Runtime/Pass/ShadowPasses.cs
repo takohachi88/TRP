@@ -291,6 +291,9 @@ namespace Trp
 			CullingResults cullingResults = passParams.CullingResults;
 			ShadowRenderSettings settings = passParams.ShadowSettings;
 			int cascadeCount = settings.CascadeCount;
+			// 隣接段の両方で影を描けるよう、最も広い遷移幅に合わせて除外範囲を縮める。
+			Vector3 borders = settings.Borders;
+			float blendCullingFactor = 1f - Mathf.Max(borders.x, Mathf.Max(borders.y, borders.z));
 			// カスケード数を減らしたときに、直前の描画で使ったカリング球を持ち越さない。
 			Array.Clear(_cullingSpheres, cascadeCount, MAX_CASCADE_COUNT - cascadeCount);
 			int tileCount = _directionalShadowCount * cascadeCount;
@@ -331,6 +334,7 @@ namespace Trp
 						_directionalShadowFilterScales[tileIndex].z = SafeRcp(
 							math.length(new float3(worldToShadow.m20, worldToShadow.m21, worldToShadow.m22)));
 					}
+					splitData.shadowCascadeBlendCullingFactor = blendCullingFactor;
 					if (i == 0) _cullingSpheres[cascade] = splitData.cullingSphere;
 
 					RendererListHandle rendererList = renderGraph.CreateShadowRendererList(ref drawingSettings);
@@ -406,9 +410,14 @@ namespace Trp
 					shadows._cullingSpheres[2].w * shadows._cullingSpheres[2].w,
 					shadows._cullingSpheres[3].w * shadows._cullingSpheres[3].w);
 				cmd.SetGlobalVector(IdCullingSphereRadiusSqrs, radiusSq);
-				cmd.SetGlobalVector(IdCullingSphereRanges, new Vector4(
-					SafeRcp(radiusSq.x), SafeRcp(radiusSq.y - radiusSq.x),
-					SafeRcp(radiusSq.z - radiusSq.y), SafeRcp(radiusSq.w - radiusSq.z)));
+				// 二乗距離での遷移幅の逆数を事前計算する。
+				Vector4 scales = Vector4.zero;
+				for (int i = 0; i < data.CascadeCount - 1; i++)
+				{
+					float width = data.Settings.Borders[i];
+					scales[i] = width > 0f ? SafeRcp(radiusSq[i] * width * (2f - width)) : 0f;
+				}
+				cmd.SetGlobalVector(IdCullingSphereRanges, scales);
 
 				// DistanceFadeは最大シャドウ距離に対する割合なので、シェーダーで使う二乗距離の幅へ変換する。
 				float maxShadowDistance = data.Settings.MaxShadowDistance;
@@ -416,7 +425,7 @@ namespace Trp
 				float maxShadowDistanceSqr = maxShadowDistance * maxShadowDistance;
 				float distanceFadeRangeSqr = maxShadowDistanceSqr - fadeStartDistance * fadeStartDistance;
 				cmd.SetGlobalVector(IdShadowParams1, new Vector4(
-					-5f * data.Settings.CascadeFade,
+					0f,
 					distanceFadeRangeSqr,
 					maxShadowDistanceSqr,
 					data.CascadeCount));

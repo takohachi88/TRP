@@ -3,35 +3,33 @@
 
 #include "Packages/tako.trp/ShaderLibrary/Common.hlsl"
 
-//ditherでcasacade同士をフェードする。
-float CascadeFade(float distanceSqrs, float radiusSqr, float cascadeRange, float fadeRange, half dither)
+// xは段番号、yは次段への遷移率。ライトごとのフィルター選択前に共有する。
+float2 ComputeCascadeIndex(float3 positionWS)
 {
-    return step(saturate((distanceSqrs - radiusSqr) * cascadeRange * fadeRange), dither);
-}
-
-//cascadeの番号を取得する処理の最適化。（分岐を回避。）
-//URPから移植。
-half ComputeCascadeIndex(float3 positionWS, half dither)
-{
+    if (_ShadowParams1.w <= 1) return 0;
     float3 fromCenter0 = positionWS - _CullingSphere0.xyz;
     float3 fromCenter1 = positionWS - _CullingSphere1.xyz;
     float3 fromCenter2 = positionWS - _CullingSphere2.xyz;
     float3 fromCenter3 = positionWS - _CullingSphere3.xyz;
     float4 distancesSqrs = float4(dot(fromCenter0, fromCenter0), dot(fromCenter1, fromCenter1), dot(fromCenter2, fromCenter2), dot(fromCenter3, fromCenter3));
 
-    half4 weights = half4(distancesSqrs < _CullingSphereRadiusSqrs); //内側から順に、(1, 1, 1, 1)→(0, 1, 1, 1)→(0, 0, 1, 1)→(0, 0, 0, 1)→(0, 0, 0, 0)となる。
-    weights.yzw = saturate(weights.yzw - weights.xyz); //内側から順に、(1, 0, 0, 0)→(0, 1, 0, 0)→(0, 0, 1, 0)→(0, 0, 0, 1)→(0, 0, 0, 0)となる。
-
-    // シーン切替でカスケード数が減っても、有効なタイルの範囲で参照する。
-    half lastCascade = clamp(half(_ShadowParams1.w) - 1.0h, 0.0h, half(MAX_CASCADE_COUNT - 1));
-    half index = min(half(4.0) - dot(weights, half4(4, 3, 2, 1)), lastCascade);
-    index += CascadeFade(
-        distancesSqrs[index],
-        _CullingSphereRadiusSqrs[index],
-        _CullingSphereRanges[index],
-        _ShadowParams1.x,
-        dither);
-    return min(index, lastCascade);
+    bool4 inside = distancesSqrs < _CullingSphereRadiusSqrs;
+    uint last = (uint)_ShadowParams1.w - 1;
+    uint index = min(inside.x ? 0u : inside.y ? 1u : inside.z ? 2u : 3u, last);
+    float blend = 0;
+    // 次段の投影範囲外では現在の影を維持する。
+    if (index < last && inside[min(index + 1u, 3u)] && _CullingSphereRanges[index] > 0)
+    {
+        blend = saturate(1 - (_CullingSphereRadiusSqrs[index] - distancesSqrs[index]) * _CullingSphereRanges[index]);
+        // カメラ側の球面では遠い段への逆向きの遷移を抑える。
+        if (blend > 0)
+        {
+            float3 radial = index == 0 ? fromCenter0 : index == 1 ? fromCenter1 : fromCenter2;
+            float facing = dot(normalize(_WorldSpaceCameraPos - positionWS), normalize(radial));
+            blend *= saturate(1 - 64 * facing);
+        }
+    }
+    return float2(index, blend);
 }
 
 //directional shadowの範囲外のフェードアウトの設定。
@@ -41,6 +39,7 @@ half GetDirectionalShadowFade(float3 positionWS)
     float distanceSquared = dot(cameraToPixel, cameraToPixel);
     // 最大距離が0でもフェード区間の幅0で除算しない。
     if (distanceSquared >= _ShadowParams1.z) return 1;
+    if (_ShadowParams1.y <= 0) return 0;
     return smoothstep(_ShadowParams1.z - _ShadowParams1.y, _ShadowParams1.z, distanceSquared);
 }
 
@@ -155,7 +154,7 @@ half SampleDirectionalPcss(float3 positionSTS, float2 depthGradient, float2 minU
     return result;
 }
 
-half SampleDirectionalShadow(half cascadeIndex, float3 positionWS, half3 normalWS, half normalBias,
+half SampleDirectionalTile(half cascadeIndex, float3 positionWS, half3 normalWS, half normalBias,
     int mapTileStartIndex, float4 filter, float4 pcss, float3 positionWSdx, float3 positionWSdy, half dither)
 {
     float3 positionSTS = mul(_WorldToDirectionalShadows[mapTileStartIndex + cascadeIndex], float4(positionWS + normalWS * normalBias, 1.0)).xyz;
@@ -229,7 +228,26 @@ half SampleDirectionalShadow(half cascadeIndex, float3 positionWS, half3 normalW
 
 
 // 独自シェーダーから呼ぶ場合も距離フェードと範囲外の省略を適用する。
-half GetDirectionalShadow(half cascadeIndex, float3 positionWS, half3 normalWS, half normalBias,
+// 通常はディザーで一方だけを読み、PCSSの遷移区間だけ両方を評価する。
+half SampleDirectionalShadow(float2 cascade, float3 positionWS, half3 normalWS, half normalBias,
+    int mapTileStartIndex, float4 filter, float4 pcss, float3 positionWSdx, float3 positionWSdy, half dither)
+{
+    bool interpolate = pcss.w > 0.5 && pcss.x > 0 && pcss.y > 0;
+    half index = half(cascade.x);
+    if (!interpolate && cascade.y > dither) index += 1.0h;
+    half shadow = SampleDirectionalTile(index, positionWS, normalWS, normalBias,
+        mapTileStartIndex, filter, pcss, positionWSdx, positionWSdy, dither);
+    UNITY_BRANCH
+    if (interpolate && cascade.y > 0)
+    {
+        half nextShadow = SampleDirectionalTile(index + 1.0h, positionWS, normalWS, normalBias,
+            mapTileStartIndex, filter, pcss, positionWSdx, positionWSdy, dither);
+        shadow = lerp(shadow, nextShadow, half(cascade.y));
+    }
+    return shadow;
+}
+
+half GetDirectionalShadow(float2 cascadeIndex, float3 positionWS, half3 normalWS, half normalBias,
     int mapTileStartIndex, float4 filter, float4 pcss, float3 positionWSdx, float3 positionWSdy, half dither)
 {
     half shadowFade = GetDirectionalShadowFade(positionWS);

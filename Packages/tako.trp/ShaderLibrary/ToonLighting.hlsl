@@ -87,9 +87,9 @@ half3 ToonLighting(float3 positionWS, half3 normalWS, half3 color, float2 screen
 	
 	// 距離フェードとカスケードはDirectional Light間で共有する。
 	half shadowFade = GetDirectionalShadowFade(positionWS);
-	int cascadeIndex = 0;
+	float2 cascadeIndex = 0;
 	UNITY_BRANCH
-	if (shadowFade < 1) cascadeIndex = ComputeCascadeIndex(positionWS, dither);
+	if (shadowFade < 1) cascadeIndex = ComputeCascadeIndex(positionWS);
 	
 	for(int i = 0; i < _DirectionalLightCount; i++)
 	{
